@@ -29,16 +29,16 @@ passdata <- read_excel("Kinematics_MasterSheet.xlsx", sheet = "passdata")
 BLdata <- read_excel("Kinematics_MasterSheet.xlsx", sheet = "eellengths")
 
 #create a streamlined data frame with only desired variables and data merged from raw info sheets
-data <- data.frame(rawdata[ , c( "PassID", "Point", "DR")])
+data <- rawdata[ , c( "PassID", "Point", "DR")]
 data$trial <- passdata$Trial[match(data$PassID, passdata$PassID)]
 data$Eel <- passdata$Eel[match(data$PassID, passdata$PassID)]
-data$pushpoint <- passdata$`Push Point`[match(data$PassID, passdata$PassID)] 
-data$substrate<- passdata$Substrate[match(data$PassID, passdata$PassID)]
+data$pushpoint <- passdata$pushpoint[match(data$PassID, passdata$PassID)] 
 data$temp<- passdata$temp[match(data$PassID, passdata$PassID)]
 data$BL <- BLdata$avg.cm[match(data$Eel, BLdata$Individual)]
 
+
 #not enough bese trials yet 
-data <- data[data$substrate != "bese", ]
+data <- data[data$pushpoint != "potato mat", ]
 #data <- data[data$substrate == "concrete" | data$substrate == "peg" & data$pushpoint == "wall and pegs", ]
 ```
 
@@ -48,27 +48,22 @@ Point -  point along the body length of the eel 1 = head to 20 = tail
 DR - Distance Ratio, efficiency proxy (distance:displacement)
 trial - trial identifier 
 Eel - individual specimen identifier  
-pushpoint - substrate use description during a 'pass' (none, wall, wall and peg, mat)
-substrate - substrate in the flume for the 'pass'
+pushpoint - substrate use description during a 'pass' (wall only - cement, wall only - pegboard, wall and peg, potato mat)
 temp - water temperature during trial in Celsius
 BL - body length of the eel in cm
 
-Categorical Variables: push point, substrate, Point
+Categorical Variables: push point, Point
 Continuous Numeric Variables: DR, temp, BL ***I'm becoming suspicious of whether or not BL can actually be considered a continuous numeric...
 identifiers: Pass ID, Eel, trial
 
 Response Variable: DR 
-Predictors: substrate + pushpoint*BL 
+Predictors: pushpoint*BL 
 Co-variates: temp, Point
 Random effects: PassID, Trial, Eel
 
 #categorical variables
 ```{r}
-table(passdata$`Push Point`)
-table(passdata$Substrate)
-table(passdata$Eel)
-
-table(passdata$Substrate, passdata$Eel, passdata$`Push Point`) 
+table(passdata$pushpoint, passdata$Eel) 
 #goal is to have 3-4 passes per eel per substrate/push-point usage 
 ```
 
@@ -90,14 +85,14 @@ boxplot(data$DR.cent ~ data$Point)
 
 #check normality within groups
 histogram( ~DR.cent | factor(Eel), data = data) 
-histogram( ~DR.cent | factor(substrate), data = data) 
 histogram( ~DR.cent | factor(pushpoint), data = data) 
 #these are normal ish...
 ```
+
 Is there homogeneity of variance? 
 ```{r}
-#relevant groups are by substrate/push point, and individual
-bwplot(data$DR.cent ~ data$pushpoint + data$substrate | data$Eel)
+#relevant groups are by push point, and individual
+bwplot(data$DR.cent ~ data$pushpoint | data$Eel)
 bwplot(data$DR.cent ~ data$Eel | data$substrate*data$pushpoint)
 # B-peg wall only has a lot bigger variance, but everything else looks reasonable. Smaller variances are just from groups with lower sample size as of now
 ```
@@ -129,29 +124,29 @@ pegboard: pegs versus wall-only
 could we do a mixed effects anova for pp usages, but random effect of eel? 
 ```{r}
 #Are wall-only passes statistically different from each other between cement and peg board? (by individual)
-bwplot(DR.cent ~ substrate | Eel, data = data[data$pushpoint == "wall only", ])
-#t.test(DR.cent ~ substrate, data = data[data$Eel == "A" & data$pushpoint == "wall only", ], var.equal = FALSE) #no samples for eel A yet
-t.test(DR.cent ~ substrate, data = data[data$Eel == "B" & data$pushpoint == "wall only", ], var.equal = FALSE) #p-value < 2.2e-16
-t.test(DR.cent ~ substrate, data = data[data$Eel == "D" & data$pushpoint == "wall only", ], var.equal = FALSE) #p-value = 4.815e-15
-t.test(DR.cent ~ substrate, data = data[data$Eel == "E" & data$pushpoint == "wall only", ], var.equal = FALSE) #p-value = 4.948e-06
-t.test(DR.cent ~ substrate, data = data[data$Eel == "F" & data$pushpoint == "wall only", ], var.equal = FALSE) #p-value = 1.669e-07
+bwplot(DR.cent ~ pushpoint | Eel, data = data[data$pushpoint == "wall only - cement" | data$pushpoint == "wall only - pegboard", ])
+#t.test(DR.cent ~ pushpoint, data = data[data$Eel == "A" & data$pushpoint == "wall only - cement|wall only - pegboard", ], var.equal = FALSE) #no samples for eel A yet
+t.test(DR.cent ~ pushpoint, data = data[data$Eel == "B" & (data$pushpoint == "wall only - cement" | data$pushpoint == "wall only - pegboard"), ], var.equal = FALSE) #p-value < 2.2e-16
+t.test(DR.cent ~ pushpoint, data = data[data$Eel == "D" & (data$pushpoint == "wall only - cement" | data$pushpoint == "wall only - pegboard"), ], var.equal = FALSE) #p-value = 7.414e-15
+t.test(DR.cent ~ pushpoint, data = data[data$Eel == "E" & (data$pushpoint == "wall only - cement" | data$pushpoint == "wall only - pegboard"), ], var.equal = FALSE) #p-value = 4.784e-06
+t.test(DR.cent ~ pushpoint, data = data[data$Eel == "F" & (data$pushpoint == "wall only - cement" | data$pushpoint == "wall only - pegboard"), ], var.equal = FALSE) #p-value = 4.803e-12
 #they are different so wall-only passes cannot be grouped 
 
 
-wall.model <- lmer(DR.cent ~ BL*substrate + temp + Point + (BL| trial/PassID), data = data[data$pushpoint == "wall only", ])
+wall.model <- lmer(DR.cent ~ BL*pushpoint + temp + Point + (BL| trial/PassID), data = data[data$pushpoint == "wall only - cement" | data$pushpoint == "wall only - pegboard", ])
 summary(wall.model)
 #but then this does not show significant differences
 
 #Are peg-board passes statistically different from each other between push points? (by individual)
-bwplot(DR.cent ~ pushpoint | Eel, data = data[data$substrate == "peg", ])
-#t.test(DR.cent ~ pushpoint, data = data[data$Eel == "A" & data$substrate == "peg", ], var.equal = FALSE) #no samples for eel A yet
-t.test(DR.cent ~ pushpoint, data = data[data$Eel == "B" & data$substrate == "peg", ], var.equal = FALSE) #p-value < 2.2e-16
-t.test(DR.cent ~ pushpoint, data = data[data$Eel == "D" & data$substrate == "peg", ], var.equal = FALSE) #p-value = 5.078e-12
-t.test(DR.cent ~ pushpoint, data = data[data$Eel == "E" & data$substrate == "peg", ], var.equal = FALSE) #p-value < 2.2e-16
-t.test(DR.cent ~ pushpoint, data = data[data$Eel == "F" & data$substrate == "peg", ], var.equal = FALSE) #p-value = 0.2836
-#they are mostly different so peg board passes cannot be grouped 
+bwplot(DR.cent ~ pushpoint | Eel, data = data[(data$pushpoint == "wall only - pegboard" | data$pushpoint == "wall and peg"), ])
+#t.test(DR.cent ~ pushpoint, data = data[data$Eel == "A" & (data$pushpoint == "wall only - pegboard" | data$pushpoint == "wall and peg"), ], var.equal = FALSE) #no samples for eel A yet
+t.test(DR.cent ~ pushpoint, data = data[data$Eel == "B" & (data$pushpoint == "wall only - pegboard" | data$pushpoint == "wall and peg"), ], var.equal = FALSE) #p-value < 2.2e-16
+t.test(DR.cent ~ pushpoint, data = data[data$Eel == "D" & (data$pushpoint == "wall only - pegboard" | data$pushpoint == "wall and peg"), ], var.equal = FALSE) #p-value = 6.801e-12
+t.test(DR.cent ~ pushpoint, data = data[data$Eel == "E" & (data$pushpoint == "wall only - pegboard" | data$pushpoint == "wall and peg"), ], var.equal = FALSE) #p-value < 2.2e-16
+t.test(DR.cent ~ pushpoint, data = data[data$Eel == "F" & (data$pushpoint == "wall only - pegboard" | data$pushpoint == "wall and peg"), ], var.equal = FALSE) #p-value = 0.002251
+#they are significantly different so peg board passes cannot be grouped 
 
-peg.model <- lmer(DR.cent ~ BL*pushpoint + temp + Point + (BL| Eel/trial/PassID), data = data[data$substrate == "peg", ])
+peg.model <- lmer(DR.cent ~ BL*pushpoint + temp + Point + (BL| Eel/trial/PassID), data = data[data$pushpoint == "wall only - pegboard" | data$pushpoint == "wall and peg", ])
 summary(peg.model)
 
 ```
@@ -162,17 +157,46 @@ summary(peg.model)
 int <- lm(DR.cent ~ 1, data = data)
 AICc(int) #-1088.525
 
-intercept <- lmer(DR.cent ~ 1 + (1|Eel/trial/PassID), data = data)
+intercept <- lmer(DR.cent ~ 1 + (1|trial/PassID), data = data)
 summary(intercept)
-AICc(intercept) #-2142.492
+AICc(intercept) #-2144.266
 
-fullmodel <- lmer(DR.cent ~ BL*pushpoint + substrate + temp + Point + (1|Eel/trial/PassID), data = data)
+fullmodel <- lmer(DR.cent ~ BL*pushpoint + temp + Point + (pushpoint|trial/PassID) + (BL|trial/PassID), data = data)
 summary(fullmodel)
-AICc(fullmodel) #-2092.473 (worse?)
+AICc(fullmodel) #-2060.734 (worse?)
 
-mod <- lmer(DR.cent ~ substrate * pushpoint + (1|Eel/trial/PassID), data = data)
-summary(mod)
-anova(mod)
+model2 <- lmer(DR.cent ~ BL*pushpoint + temp + Point + (1|trial/PassID), data = data)
+summary(model2)
+AICc(model2) #-2087.096
 
-#I'm not mad that these aren't significant bc I really think that the potato mat will have the most impact... and we kinda thought going in that the peg boards weren't well suited for elvers 
+model3 <- lmer(DR.cent ~ BL*pushpoint + (1|trial/PassID), data = data)
+summary(model3)
+AICc(model3) #-2111.759
+
+model4 <- lmer(DR.cent ~ BL + pushpoint + (1|trial/PassID), data = data)
+summary(model4) 
+AICc(model4) #-2127.05
+
+model5 <- lmer(DR.cent ~ pushpoint + (1|trial/PassID), data = data)
+summary(model5)
+AICc(model5) #-2136.138
+
+
+#I'm not mad that these aren't significant bc I really think that the potato mat will have the most impact... and we kinda thought going in that the peg boards weren't well suited for elvers. However, I am confused that the T-tests showed significant differences while the linear models are not...
 ```
+
+```{r}
+#if we pull BL in favor of Eel grouping and just use BL to interpret results in discussion
+eel.intercept <- lmer(DR.cent ~ 1 + (1|Eel/trial/PassID), data = data)
+AICc(eel.intercept) #-2142.492
+
+full.mod <- lmer(DR.cent ~ pushpoint + temp + Point + (1|Eel/trial/PassID), data = data)
+summary(full.mod)
+AICc(full.mod)  #-2110.038
+
+mod2 <- lmer(DR.cent ~ pushpoint + (1|Eel/trial/PassID), data = data)
+summary(mod2)
+AICc(mod2) #-2134.699
+anova(mod2)
+```
+
