@@ -42,6 +42,57 @@ data <- data[data$pushpoint != "potato mat", ]
 #data <- data[data$substrate == "concrete" | data$substrate == "peg" & data$pushpoint == "wall and pegs", ]
 ```
 
+#Dr. Provost PCA code from office hours
+```{r}
+df <- data[,c(1:3)]
+df <- unique(df)
+df_rotate <- matrix(data=NA,nrow=length(sort(unique(df$Point))),
+                    ncol=length(sort(unique(df$PassID))))
+colnames(df_rotate) <- sort(unique(df$PassID))
+rownames(df_rotate) <- sort(unique(df$Point))
+for(i in sort(unique(df$Point))) {
+  for(j in sort(unique(df$PassID))) {
+   print(i)
+    print(j)
+    my_point <- df$DR[df$PassID==j & df$Point==i]
+    df_rotate[i,j] <- my_point
+  }
+}
+
+pca <- prcomp(t(df_rotate),center=T,scale.=T)
+pca_data <- as.data.frame(pca$x)
+plot(pca_data$PC1,pca_data$PC2)
+View(pca$rotation[,1:2])
+summary(pca)
+
+# broken stick
+broken_stick = function(P) {
+  sequence = 1:P
+  divided = 1/sequence
+  seq_sums = sapply(sequence,FUN=function(x){
+    subset = divided[x:P]
+    subset_sum = sum(subset)
+    i = subset_sum/P
+    return(i)
+  })
+  return(seq_sums)
+}
+broken_stick(20)
+
+pca_data$Eel <- passdata$Eel[match(rownames(pca_data), passdata$PassID)]
+pca_data$Eel <- factor(pca_data$Eel, levels = c("A", "D", "B", "E", "F"))
+pca_data$pushpoint <- passdata$pushpoint[match(rownames(pca_data), passdata$PassID)]
+pca_data$pushpoint <- factor(pca_data$pushpoint, levels = c("wall only - cement", "wall only - pegboard", "wall and peg"))
+
+plot(pca_data$PC1, pca_data$PC2, col = as.numeric(as.factor(pca_data$Eel)), pch = 20)
+legend("bottomleft", legend = c("A 9cm", "D 11cm", "B 12cm", "E 14cm", "F 16cm"), col = 1:5, pch = 20)
+
+plot(pca_data$PC1, pca_data$PC2, col = as.numeric(pca_data$pushpoint), pch = 20)
+legend("bottomleft", legend = c("wall only - cement", "wall only - pegboard", "wall and peg"), col = 1:3, pch = 20)
+
+```
+
+
 #Variables in Data Frame 
 PassID - video clip identifier for a 'pass' (nests within trial)
 Point -  point along the body length of the eel 1 = head to 20 = tail 
@@ -92,8 +143,9 @@ histogram( ~DR.cent | factor(pushpoint), data = data)
 Is there homogeneity of variance? 
 ```{r}
 #relevant groups are by push point, and individual
+data$Eel <- factor(data$Eel, levels = c("A", "D", "B", "E", "F"))
 bwplot(data$DR.cent ~ data$pushpoint | data$Eel)
-bwplot(data$DR.cent ~ data$Eel | data$substrate*data$pushpoint)
+bwplot(data$DR.cent ~ data$Eel | data$pushpoint)
 # B-peg wall only has a lot bigger variance, but everything else looks reasonable. Smaller variances are just from groups with lower sample size as of now
 ```
 
