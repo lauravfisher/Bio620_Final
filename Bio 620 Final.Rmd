@@ -16,10 +16,11 @@ library(AICcmodavg)
 library(bruceR)
 library(lme4)
 library(lmerTest)
+library(emmeans)
 ```
 
 Research Question: How does body length and push point usage impact locomotive kinematics in high flow? 
-Hypothesis: Push points that are better suited for smaller eels will result in higher efficiency of movement upstream.
+Hypothesis: Push points that are closer together are better suited for smaller eels
 Prediction(s): Distance ratios will increase from cement to peg board to potato mat, with the greatest impact on smaller sized individuals. 
 
 #Load in data 
@@ -27,24 +28,11 @@ Prediction(s): Distance ratios will increase from cement to peg board to potato 
 rawdata <- read_excel("Kinematics_MasterSheet.xlsx", sheet = "rawdata")
 passdata <- read_excel("Kinematics_MasterSheet.xlsx", sheet = "passdata")
 BLdata <- read_excel("Kinematics_MasterSheet.xlsx", sheet = "eellengths")
-
-#create a streamlined data frame with only desired variables and data merged from raw info sheets
-data <- rawdata[ , c( "PassID", "Point", "DR")]
-data$trial <- passdata$Trial[match(data$PassID, passdata$PassID)]
-data$Eel <- passdata$Eel[match(data$PassID, passdata$PassID)]
-data$pushpoint <- passdata$pushpoint[match(data$PassID, passdata$PassID)] 
-data$temp<- passdata$temp[match(data$PassID, passdata$PassID)]
-data$BL <- BLdata$avg.cm[match(data$Eel, BLdata$Individual)]
-
-
-#not enough bese trials yet 
-data <- data[data$pushpoint != "potato mat", ]
-#data <- data[data$substrate == "concrete" | data$substrate == "peg" & data$pushpoint == "wall and pegs", ]
 ```
 
-#Dr. Provost PCA code from office hours
+#DR-Point PCA 
 ```{r}
-df <- data[,c(1:3)]
+df <- rawdata[,c(1:3)]
 df <- unique(df)
 df_rotate <- matrix(data=NA,nrow=length(sort(unique(df$Point))),
                     ncol=length(sort(unique(df$PassID))))
@@ -61,8 +49,7 @@ for(i in sort(unique(df$Point))) {
 
 pca <- prcomp(t(df_rotate),center=T,scale.=T)
 pca_data <- as.data.frame(pca$x)
-plot(pca_data$PC1,pca_data$PC2)
-View(pca$rotation[,1:2])
+View(pca$rotation[,1:2]) #rotations emphasize mid-body to reduce head/tail extremes and wonkiness
 summary(pca)
 
 # broken stick
@@ -84,33 +71,70 @@ pca_data$Eel <- factor(pca_data$Eel, levels = c("A", "D", "B", "E", "F"))
 pca_data$pushpoint <- passdata$pushpoint[match(rownames(pca_data), passdata$PassID)]
 pca_data$pushpoint <- factor(pca_data$pushpoint, levels = c("wall only - cement", "wall only - pegboard", "wall and peg"))
 
-plot(pca_data$PC1, pca_data$PC2, col = as.numeric(as.factor(pca_data$Eel)), pch = 20)
-legend("bottomleft", legend = c("A 9cm", "D 11cm", "B 12cm", "E 14cm", "F 16cm"), col = 1:5, pch = 20)
+plot(pca_data$PC1, pca_data$PC2, col = c("cyan4", "cadetblue3", "aquamarine4", "darkseagreen4", "darkolivegreen4"), pch = 20 , xlab = "PC1 (78% Variance Explained)", ylab = "PC2 (8% Variance Explained)")
+legend("bottomleft", legend = c("A - 9.59 cm", "D - 11.35 cm", "B - 13.49 cm", "E - 14.22 cm", "F - 16.52 cm"), col = c("cyan4", "cadetblue3", "aquamarine4", "darkseagreen4", "darkolivegreen4"), pch = 20,)
 
 plot(pca_data$PC1, pca_data$PC2, col = as.numeric(pca_data$pushpoint), pch = 20)
 legend("bottomleft", legend = c("wall only - cement", "wall only - pegboard", "wall and peg"), col = 1:3, pch = 20)
+```
 
+```{r}
+#create a streamlined data frame with only desired variables and data merged from raw info sheets
+data <- passdata[passdata$pushpoint != "potato mat", c("PassID", "Eel", "pushpoint", "temp")]
+data$pushpoint <- factor(data$pushpoint, levels = c("wall only - cement", "wall only - pegboard", "wall and peg"), ordered = TRUE)
+data$DR.loadings <- -1*pca_data$PC1[match(data$PassID, rownames(pca_data))] #it looks like negative PC was more efficient, so I'm inverting the values
+data$BL <- BLdata$avg.cm[match(data$Eel, BLdata$Individual)]
+data$BL <- round(data$BL, digits = 2)
+
+level = c("9.59", "11.35", "13.49", "14.22", "16.52")
+data$BL <- factor(
+  data$BL,
+  levels = level,
+  ordered = TRUE)
+
+summary(data$DR.loadings)
+```
+
+#Variables in Data Frame 
+Note: Trial and temp are indistinguishable so only use temp (still have PassID as unique identifier)
+Note: BL and Eel are indistinguishable, use BL as an ordinal predictor variable 
+
+PassID - video clip identifier for a 'pass' (nests within trial)
+DR.loadings - efficiency proxy from DR/Point dimensionality reduction above (continuous numeric)
+Eel - individual specimen identifier
+pushpoint - substrate use description during a 'pass' (categorical: wall only - cement, wall only - pegboard, wall and peg, potato mat)
+temp - water temperature during trial in Celsius (continuous - ish)
+BL - body length of the eel in cm (ordinal)
+
+Response Variable: DR.loadings 
+Predictors: pushpoint*BL 
+Co-variates: temp 
+-> we did the dimensionality reduction on 'Point' so PassID no longer has repeated measures; we are treating Eel as ordinal BL; Trial = temp
+So, we have removed all of the random effects predictors
+
+#pair-wise comparisons
+```{r}
+#Are wall-only passes statistically different from each other between cement and peg board? (by individual)
+bwplot(DR.loadings ~ pushpoint | Eel, data = data[data$pushpoint == "wall only - cement" | data$pushpoint == "wall only - pegboard", ]) 
+#insufficient Eel A samples for T-test
+t.test(DR.loadings ~ pushpoint, data = data[data$Eel == "D" & (data$pushpoint == "wall only - cement" | data$pushpoint == "wall only - pegboard"), ], var.equal = FALSE) #p-value = 0.005322
+t.test(DR.loadings ~ pushpoint, data = data[data$Eel == "B" & (data$pushpoint == "wall only - cement" | data$pushpoint == "wall only - pegboard"), ], var.equal = FALSE) #p-value = 0.1804
+#insufficient Eel E samples 
+t.test(DR.loadings ~ pushpoint, data = data[data$Eel == "F" & (data$pushpoint == "wall only - cement" | data$pushpoint == "wall only - pegboard"), ], var.equal = FALSE) #p-value = 0.3186
 ```
 
 
-#Variables in Data Frame 
-PassID - video clip identifier for a 'pass' (nests within trial)
-Point -  point along the body length of the eel 1 = head to 20 = tail 
-DR - Distance Ratio, efficiency proxy (distance:displacement)
-trial - trial identifier 
-Eel - individual specimen identifier  
-pushpoint - substrate use description during a 'pass' (wall only - cement, wall only - pegboard, wall and peg, potato mat)
-temp - water temperature during trial in Celsius
-BL - body length of the eel in cm
+```{r}
+#Are peg-board passes statistically different from each other between push points? (by individual)
+bwplot(DR.loadings ~ pushpoint | Eel, data = data[(data$pushpoint == "wall only - pegboard" | data$pushpoint == "wall and peg"), ])
+#insufficienct Eel A samples for T-test
+t.test(DR.loadings ~ pushpoint, data = data[data$Eel == "D" & (data$pushpoint == "wall only - pegboard" | data$pushpoint == "wall and peg"), ], var.equal = FALSE) #p-value = 0.08896
+t.test(DR.loadings ~ pushpoint, data = data[data$Eel == "B" & (data$pushpoint == "wall only - pegboard" | data$pushpoint == "wall and peg"), ], var.equal = FALSE)  #p-value = 0.1021
+#insufficient Eel E samples 
+t.test(DR.loadings ~ pushpoint, data = data[data$Eel == "F" & (data$pushpoint == "wall only - pegboard" | data$pushpoint == "wall and peg"), ], var.equal = FALSE) #p-value = 0.5871
+```
 
-Categorical Variables: push point, Point
-Continuous Numeric Variables: DR, temp, BL ***I'm becoming suspicious of whether or not BL can actually be considered a continuous numeric...
-identifiers: Pass ID, Eel, trial
-
-Response Variable: DR 
-Predictors: pushpoint*BL 
-Co-variates: temp, Point
-Random effects: PassID, Trial, Eel
+Both sets of pairwise comparisons are only significant in Eel D - it will be interesting to see how things shift as I flush out the data set and get data on the smallest eel 
 
 #categorical variables
 ```{r}
@@ -119,6 +143,8 @@ table(passdata$pushpoint, passdata$Eel)
 ```
 
 #comment on experimental design and sample size 
+Potato mat is excluded from this dataset since there is only one data point at this time. I am also in process of getting more data points for Eel D "wall and peg", and trying to fill in "wall-only pegboard" since we determined it may be a relevant comparison.
+There isn't a world where the experimental design will be perfectly even because working with live animals is hard 
 
 #numerical data
 Are there X & Y outliers? Is the data normally distributed? 
@@ -126,129 +152,163 @@ Are there X & Y outliers? Is the data normally distributed?
 boxplot(data$temp, ylab = "water temperature") #wonky but nothing I can do about it lol
 boxplot(BLdata$avg.cm, ylab = "body length cm") #nice distribution
 
-boxplot(data$DR, ylab = "Distance Ratio") #no apparent outliers
-hist(data$DR) #wonky distribution, but likely because of 'Point' effects 
-boxplot(data$DR ~ data$Point)
-data <- group_mean_center(data, vars = "DR", by = "Point", add.suffix = ".cent")
-boxplot(data$DR.cent) #lol now potential low outlier
-hist(data$DR.cent) #kinda left skewed...
-boxplot(data$DR.cent ~ data$Point)
+boxplot(data$DR.loadings, ylab = "Distance Ratio") #no apparent outliers
+hist(data$DR.loadings) #kinda wonky distribution, but could be group-impacts 
 
 #check normality within groups
-histogram( ~DR.cent | factor(Eel), data = data) 
-histogram( ~DR.cent | factor(pushpoint), data = data) 
-#these are normal ish...
+histogram( ~DR.loadings | factor(Eel), data = data) 
+histogram( ~DR.loadings | factor(pushpoint), data = data) 
+#these are normal ish... and hopefully will get better as the data set fills out. Weird gap in wall and peg distribution  
 ```
 
 Is there homogeneity of variance? 
 ```{r}
 #relevant groups are by push point, and individual
-data$Eel <- factor(data$Eel, levels = c("A", "D", "B", "E", "F"))
-bwplot(data$DR.cent ~ data$pushpoint | data$Eel)
-bwplot(data$DR.cent ~ data$Eel | data$pushpoint)
-# B-peg wall only has a lot bigger variance, but everything else looks reasonable. Smaller variances are just from groups with lower sample size as of now
+bwplot(data$DR.loadings ~ data$pushpoint | data$BL)
+bwplot(data$DR.loadings ~ data$BL | data$pushpoint)
 ```
 
+definitely do not have homogeneity of variance
+
 Are there zeros? no. 
-Is there collinearity among covariates 
-```{r}
-cor(data[ , c("BL", "temp")])
-#this should become less correlated as I get more data at warmer temps with the new substrate
-```
+Is there collinearity among covariates. We should have handled that earlier on, and no longer have numeric predictors
+
 
 What are the relationships between Y & X variables? 
 ```{r}
-plot( DR.cent ~ BL, data = data)
-plot( DR.cent ~ temp, data = data)
+plot(DR.loadings ~ BL, data = data)
 ```
 Should we consider interactions? 
-I expect that body length (BL) should change how substrate/push point impacts the efficiency proxy (DR)
+I expect that body length (BL) should change how substrate/push point impacts the efficiency proxy (DR). But this could also be included as a raondom effect instead of an interaction term so I might run both just to see what they look like. 
 
 Are the observations of the response variable independent? 
-No! repeat individuals (Eel), 20 'Points' per pass (PassID), potentially multiple passes per trial
+No! repeat individuals (Eel), 20 'Points' per pass (PassID), multiple passes per trial
 
------------------
-
-#pair-wise comparisons
-Chi-square ?? or T-test? do we separate these based on eel/size effect? 
-wall only: concrete versus peg board
-pegboard: pegs versus wall-only 
-could we do a mixed effects anova for pp usages, but random effect of eel? 
+#linear model selection
 ```{r}
-#Are wall-only passes statistically different from each other between cement and peg board? (by individual)
-bwplot(DR.cent ~ pushpoint | Eel, data = data[data$pushpoint == "wall only - cement" | data$pushpoint == "wall only - pegboard", ])
-#t.test(DR.cent ~ pushpoint, data = data[data$Eel == "A" & data$pushpoint == "wall only - cement|wall only - pegboard", ], var.equal = FALSE) #no samples for eel A yet
-t.test(DR.cent ~ pushpoint, data = data[data$Eel == "B" & (data$pushpoint == "wall only - cement" | data$pushpoint == "wall only - pegboard"), ], var.equal = FALSE) #p-value < 2.2e-16
-t.test(DR.cent ~ pushpoint, data = data[data$Eel == "D" & (data$pushpoint == "wall only - cement" | data$pushpoint == "wall only - pegboard"), ], var.equal = FALSE) #p-value = 7.414e-15
-t.test(DR.cent ~ pushpoint, data = data[data$Eel == "E" & (data$pushpoint == "wall only - cement" | data$pushpoint == "wall only - pegboard"), ], var.equal = FALSE) #p-value = 4.784e-06
-t.test(DR.cent ~ pushpoint, data = data[data$Eel == "F" & (data$pushpoint == "wall only - cement" | data$pushpoint == "wall only - pegboard"), ], var.equal = FALSE) #p-value = 4.803e-12
-#they are different so wall-only passes cannot be grouped 
+intercept <- lmer(DR.loadings ~ 1 + (1|BL), data = data)
+AICc(intercept) #257.1295
 
+model1 <- lmer(DR.loadings ~ pushpoint + temp + (pushpoint | BL), data = data)
+AICc(model1) #256.8662
 
-wall.model <- lmer(DR.cent ~ BL*pushpoint + temp + Point + (BL| trial/PassID), data = data[data$pushpoint == "wall only - cement" | data$pushpoint == "wall only - pegboard", ])
-summary(wall.model)
-#but then this does not show significant differences
+model2 <- lmer(DR.loadings ~ pushpoint + (pushpoint|BL), data = data)
+AICc(model2) #253.0298
 
-#Are peg-board passes statistically different from each other between push points? (by individual)
-bwplot(DR.cent ~ pushpoint | Eel, data = data[(data$pushpoint == "wall only - pegboard" | data$pushpoint == "wall and peg"), ])
-#t.test(DR.cent ~ pushpoint, data = data[data$Eel == "A" & (data$pushpoint == "wall only - pegboard" | data$pushpoint == "wall and peg"), ], var.equal = FALSE) #no samples for eel A yet
-t.test(DR.cent ~ pushpoint, data = data[data$Eel == "B" & (data$pushpoint == "wall only - pegboard" | data$pushpoint == "wall and peg"), ], var.equal = FALSE) #p-value < 2.2e-16
-t.test(DR.cent ~ pushpoint, data = data[data$Eel == "D" & (data$pushpoint == "wall only - pegboard" | data$pushpoint == "wall and peg"), ], var.equal = FALSE) #p-value = 6.801e-12
-t.test(DR.cent ~ pushpoint, data = data[data$Eel == "E" & (data$pushpoint == "wall only - pegboard" | data$pushpoint == "wall and peg"), ], var.equal = FALSE) #p-value < 2.2e-16
-t.test(DR.cent ~ pushpoint, data = data[data$Eel == "F" & (data$pushpoint == "wall only - pegboard" | data$pushpoint == "wall and peg"), ], var.equal = FALSE) #p-value = 0.002251
-#they are significantly different so peg board passes cannot be grouped 
+int <- lm(DR.loadings ~ 1, data = data)
+AICc(int) #255.7864
 
-peg.model <- lmer(DR.cent ~ BL*pushpoint + temp + Point + (BL| Eel/trial/PassID), data = data[data$pushpoint == "wall only - pegboard" | data$pushpoint == "wall and peg", ])
-summary(peg.model)
+model3 <- lm(DR.loadings ~ pushpoint * BL + temp, data = data)
+AICc(model3) #264.6955
 
+model4 <- lm(DR.loadings ~ pushpoint * BL, data = data)
+AICc(model4) #259.4781
+
+model5 <- lm(DR.loadings ~ pushpoint + BL, data = data)
+AICc(model5) #255.0814
+
+model6 <- lm(DR.loadings ~ pushpoint, data = data)
+AICc(model6) #252.801
+
+model7 <- lm(DR.loadings ~ BL, data = data)
+AICc(model7) #259.7014
 ```
 
+So, model 6 technically has the lowest AIC but its pretty close with models 2 & 5. I'm inclined to stick with 2 because it keeps in Eel/BL as a grouping to avoid pseudo-replication.  
 
-#mixed-effects linear model
 ```{r}
-int <- lm(DR.cent ~ 1, data = data)
-AICc(int) #-1088.525
-
-intercept <- lmer(DR.cent ~ 1 + (1|trial/PassID), data = data)
-summary(intercept)
-AICc(intercept) #-2144.266
-
-fullmodel <- lmer(DR.cent ~ BL*pushpoint + temp + Point + (pushpoint|trial/PassID) + (BL|trial/PassID), data = data)
-summary(fullmodel)
-AICc(fullmodel) #-2060.734 (worse?)
-
-model2 <- lmer(DR.cent ~ BL*pushpoint + temp + Point + (1|trial/PassID), data = data)
 summary(model2)
-AICc(model2) #-2087.096
+anova(model2)
+emm <- emmeans(model2, pairwise ~ pushpoint) #not significant overall, but I'm not mad about it bc I'm missing a whole substrate category
+effect <- eff_size(emm, sigma = sigma(model2), edf = df.residual(model2))
 
-model3 <- lmer(DR.cent ~ BL*pushpoint + (1|trial/PassID), data = data)
-summary(model3)
-AICc(model3) #-2111.759
+plot(model2) #residuals look decent
+plot(effect)
+```
 
-model4 <- lmer(DR.cent ~ BL + pushpoint + (1|trial/PassID), data = data)
-summary(model4) 
-AICc(model4) #-2127.05
+Adjusted effect sizes are shown from the eff_size() output and align with visual trends in the plotted data. However, since the response variable values are PCA loadings, I'm unsure how these effect sizes would be reported to have real-world implications rather than just being relative to each other.  
 
-model5 <- lmer(DR.cent ~ pushpoint + (1|trial/PassID), data = data)
-summary(model5)
-AICc(model5) #-2136.138
+#anova within each eel bc I'm curious 
+```{r}
+modelA <- aov(DR.loadings ~ pushpoint, data = data[data$Eel == "A", ])
+summary(modelA)
+TukeyHSD(modelA)
 
+modelD <- aov(DR.loadings ~ pushpoint, data = data[data$Eel == "D", ])
+summary(modelD)
+TukeyHSD(modelD)
 
-#I'm not mad that these aren't significant bc I really think that the potato mat will have the most impact... and we kinda thought going in that the peg boards weren't well suited for elvers. However, I am confused that the T-tests showed significant differences while the linear models are not...
+modelB <- aov(DR.loadings ~ pushpoint, data = data[data$Eel == "B", ])
+summary(modelB)
+TukeyHSD(modelB)
+
+modelE <- aov(DR.loadings ~ pushpoint, data = data[data$Eel == "E", ])
+summary(modelE)
+TukeyHSD(modelE)
+
+modelF <- aov(DR.loadings ~ pushpoint, data = data[data$Eel == "F", ])
+summary(modelF)
+TukeyHSD(modelF)
+```
+
+Interesting, the differences are between "wall only- pegboard" and the other two substrates but "cement wall only" and "peg and wall" are never different. And the only significant differences show up in the middle of the size range. I suspect that the pegboard is impacting flow rates in the pegboard such that if the eels don't use the pegboard they have a harder time than on the plain cement. 
+
+#plots
+```{r}
+my_colors <- c("cyan4", "cadetblue3", "aquamarine4", "darkseagreen4", "darkolivegreen4")
+bwplot(DR.loadings ~ BL | pushpoint, data = data,
+       drop.unused.levels = FALSE,
+       panel = function(x, y, ...) {
+         present_levels <- sort(unique(as.numeric(x[!is.na(x) & !is.na(y)])))
+         panel.bwplot(x, y, fill = my_colors[present_levels], ...)
+       },
+       par.settings = list(
+         box.rectangle = list(col = "black"), # Box outline color
+         box.umbrella  = list(col = "black"), # Whisker line color
+         plot.symbol   = list(col = "black")  # Outlier point color
+       ),
+       xlab = "Body Length (cm)", 
+       ylab = "~Efficiency")
 ```
 
 ```{r}
-#if we pull BL in favor of Eel grouping and just use BL to interpret results in discussion
-eel.intercept <- lmer(DR.cent ~ 1 + (1|Eel/trial/PassID), data = data)
-AICc(eel.intercept) #-2142.492
+bwplot(DR.loadings ~ pushpoint, data = data[data$Eel == "A", ], fill = "cyan4", 
+  par.settings = list(
+    box.rectangle = list(col = "black"), # Box outline color
+    box.umbrella  = list(col = "black"), # Whisker line color
+    plot.symbol   = list(col = "black")),  # Outlier point color 
+  xlab = "Body Length (cm)", 
+  ylab = "Substrate")
 
-full.mod <- lmer(DR.cent ~ pushpoint + temp + Point + (1|Eel/trial/PassID), data = data)
-summary(full.mod)
-AICc(full.mod)  #-2110.038
+bwplot(DR.loadings ~ pushpoint, data = data[data$Eel == "D", ], fill = "cadetblue3", 
+  par.settings = list(
+    box.rectangle = list(col = "black"), # Box outline color
+    box.umbrella  = list(col = "black"), # Whisker line color
+    plot.symbol   = list(col = "black")),  # Outlier point color 
+  xlab = "Body Length (cm)", 
+  ylab = "Substrate")
 
-mod2 <- lmer(DR.cent ~ pushpoint + (1|Eel/trial/PassID), data = data)
-summary(mod2)
-AICc(mod2) #-2134.699
-anova(mod2)
+bwplot(DR.loadings ~ pushpoint, data = data[data$Eel == "B", ], fill = "aquamarine4", 
+  par.settings = list(
+    box.rectangle = list(col = "black"), # Box outline color
+    box.umbrella  = list(col = "black"), # Whisker line color
+    plot.symbol   = list(col = "black")),  # Outlier point color 
+  xlab = "Body Length (cm)", 
+  ylab = "Substrate")
+
+bwplot(DR.loadings ~ pushpoint, data = data[data$Eel == "E", ], fill = "darkseagreen4", 
+  par.settings = list(
+    box.rectangle = list(col = "black"), # Box outline color
+    box.umbrella  = list(col = "black"), # Whisker line color
+    plot.symbol   = list(col = "black")),  # Outlier point color 
+  xlab = "Body Length (cm)", 
+  ylab = "Substrate")
+
+bwplot(DR.loadings ~ pushpoint, data = data[data$Eel == "F", ], fill = "darkolivegreen4", 
+  par.settings = list(
+    box.rectangle = list(col = "black"), # Box outline color
+    box.umbrella  = list(col = "black"), # Whisker line color
+    plot.symbol   = list(col = "black")),  # Outlier point color 
+  xlab = "Body Length (cm)", 
+  ylab = "Substrate")
 ```
-
